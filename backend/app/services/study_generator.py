@@ -15,6 +15,8 @@ from app.models.schemas import (
     RevisionPlan,
     RevisionTask,
     SummaryResponse,
+    TutorResponse,
+    VoiceExplanation,
 )
 
 STOPWORDS = {
@@ -157,10 +159,87 @@ def build_difficulty_report(document_id: str, text: str) -> DifficultyReport:
     return DifficultyReport(document_id=document_id, score=score, level=level, reasons=reasons, recommended_strategy=strategy)
 
 
+def build_tutor_response(document_id: str, text: str, question: str, language_hint: str) -> TutorResponse:
+    keywords = _keywords(text, 8)
+    relevant = _relevant_sentences(text, question, 3) or _important_sentences(text, 3)
+    arabic = language_hint == "arabic" or re.search(r"[\u0600-\u06ff]", question)
+    if arabic:
+        answer = " ".join(
+            [
+                "الإجابة المختصرة:",
+                " ".join(_clean_answer(sentence) for sentence in relevant),
+                "ركز على المصطلحات الأساسية ثم اختبر نفسك بسؤال تطبيقي.",
+            ]
+        )
+        follow_ups = [
+            "هل يمكنك شرح الفكرة بمثال؟",
+            "ما المصطلح الذي يجب حفظه هنا؟",
+            "ما السؤال المتوقع في الامتحان؟",
+        ]
+    else:
+        answer = " ".join(
+            [
+                "Short answer:",
+                " ".join(_clean_answer(sentence) for sentence in relevant),
+                "Focus on the key terms first, then test yourself with one applied question.",
+            ]
+        )
+        follow_ups = [
+            "Can you explain it with an example?",
+            "Which term should I memorize here?",
+            "What exam question is likely from this topic?",
+        ]
+    return TutorResponse(
+        document_id=document_id,
+        question=question,
+        answer=answer,
+        follow_up_questions=follow_ups,
+        cited_concepts=keywords[:5],
+    )
+
+
+def build_voice_explanation(document_id: str, record: DocumentRecord, summary: SummaryResponse | None) -> VoiceExplanation:
+    points = summary.key_points if summary else _important_sentences(record.text, 5)
+    arabic = record.language_hint == "arabic"
+    if arabic:
+        intro = f"شرح صوتي سريع لملف {record.filename}."
+        outro = "بعد الاستماع، راجع البطاقات التعليمية ثم أجب عن الاختبار."
+    else:
+        intro = f"Quick voice explanation for {record.filename}."
+        outro = "After listening, review the flashcards and take the quiz."
+    script = " ".join([intro, *[_clean_answer(point) for point in points[:5]], outro])
+    seconds = max(20, math.ceil(len(script.split()) / 2.4))
+    return VoiceExplanation(
+        document_id=document_id,
+        title=_title_from_filename(record.filename),
+        language=record.language_hint,
+        script=script,
+        estimated_seconds=seconds,
+    )
+
+
 def _important_sentences(text: str, limit: int) -> list[str]:
     sentences = [s.strip() for s in re.split(r"(?<=[.!?؟])\s+", text) if len(s.strip()) > 35]
     ranked = sorted(sentences, key=_sentence_score, reverse=True)
     return ranked[:limit]
+
+
+def _relevant_sentences(text: str, question: str, limit: int) -> list[str]:
+    question_terms = {
+        token.lower()
+        for token in re.findall(r"[\w\u0600-\u06ff]{4,}", question)
+        if token.lower() not in STOPWORDS
+    }
+    if not question_terms:
+        return []
+    sentences = [s.strip() for s in re.split(r"(?<=[.!?؟])\s+", text) if len(s.strip()) > 24]
+    scored = []
+    for sentence in sentences:
+        lowered = sentence.lower()
+        overlap = sum(1 for term in question_terms if term in lowered)
+        if overlap:
+            scored.append((overlap, len(sentence), sentence))
+    return [sentence for _, _, sentence in sorted(scored, reverse=True)[:limit]]
 
 
 def _keywords(text: str, limit: int) -> list[str]:

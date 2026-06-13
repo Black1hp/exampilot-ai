@@ -14,7 +14,9 @@ import {
   NotebookTabs,
   Play,
   RotateCcw,
-  Sparkles
+  Send,
+  Sparkles,
+  Volume2,
   XCircle
 } from "lucide-react";
 import "./styles.css";
@@ -28,6 +30,8 @@ function App() {
   const [quiz, setQuiz] = useState([]);
   const [roadmap, setRoadmap] = useState([]);
   const [difficulty, setDifficulty] = useState(null);
+  const [tutorAnswer, setTutorAnswer] = useState(null);
+  const [voiceExplanation, setVoiceExplanation] = useState(null);
   const [activeTab, setActiveTab] = useState("summary");
   const [busy, setBusy] = useState("");
   const [error, setError] = useState("");
@@ -57,6 +61,8 @@ function App() {
       setQuiz([]);
       setRoadmap([]);
       setDifficulty(null);
+      setTutorAnswer(null);
+      setVoiceExplanation(null);
     } catch (err) {
       setError(err.message);
     } finally {
@@ -94,6 +100,27 @@ function App() {
         setDifficulty(payload);
         setActiveTab("difficulty");
       }
+      if (action === "voice") {
+        const payload = await post(`/api/tutor/${document.id}/voice`);
+        setVoiceExplanation(payload);
+        speak(payload.script, payload.language);
+        setActiveTab("tutor");
+      }
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setBusy("");
+    }
+  }
+
+  async function askTutor(question) {
+    if (!document) return;
+    setError("");
+    setBusy("tutor");
+    try {
+      const payload = await postJson(`/api/tutor/${document.id}/ask`, { question, language: "auto" });
+      setTutorAnswer(payload);
+      setActiveTab("tutor");
     } catch (err) {
       setError(err.message);
     } finally {
@@ -118,6 +145,7 @@ function App() {
           <NavItem icon={<BookOpen size={18} />} label="Summary" active={activeTab === "summary"} onClick={() => setActiveTab("summary")} />
           <NavItem icon={<NotebookTabs size={18} />} label="Flashcards" active={activeTab === "flashcards"} onClick={() => setActiveTab("flashcards")} />
           <NavItem icon={<Brain size={18} />} label="Quiz" active={activeTab === "quiz"} onClick={() => setActiveTab("quiz")} />
+          <NavItem icon={<Sparkles size={18} />} label="Tutor" active={activeTab === "tutor"} onClick={() => setActiveTab("tutor")} />
           <NavItem icon={<CalendarDays size={18} />} label="Roadmap" active={activeTab === "roadmap"} onClick={() => setActiveTab("roadmap")} />
           <NavItem icon={<Gauge size={18} />} label="Difficulty" active={activeTab === "difficulty"} onClick={() => setActiveTab("difficulty")} />
         </nav>
@@ -150,6 +178,7 @@ function App() {
           <ActionButton icon={<Sparkles size={17} />} label="Summarize" busy={busy === "summary"} disabled={!document || busy} onClick={() => runAction("summary")} />
           <ActionButton icon={<NotebookTabs size={17} />} label="Flashcards" busy={busy === "flashcards"} disabled={!document || busy} onClick={() => runAction("flashcards")} />
           <ActionButton icon={<Brain size={17} />} label="Quiz" busy={busy === "quiz"} disabled={!document || busy} onClick={() => runAction("quiz")} />
+          <ActionButton icon={<Volume2 size={17} />} label="Voice" busy={busy === "voice"} disabled={!document || busy} onClick={() => runAction("voice")} />
           <ActionButton icon={<CalendarDays size={17} />} label="Roadmap" busy={busy === "roadmap"} disabled={!document || busy} onClick={() => runAction("roadmap")} />
           <ActionButton icon={<Gauge size={17} />} label="Analyze" busy={busy === "difficulty"} disabled={!document || busy} onClick={() => runAction("difficulty")} />
         </section>
@@ -161,6 +190,10 @@ function App() {
           quiz={quiz}
           roadmap={roadmap}
           difficulty={difficulty}
+          tutorAnswer={tutorAnswer}
+          voiceExplanation={voiceExplanation}
+          busy={busy === "tutor"}
+          onAskTutor={askTutor}
           document={document}
         />
       </section>
@@ -216,7 +249,7 @@ function ActionButton({ icon, label, busy, disabled, onClick }) {
   );
 }
 
-function ContentPanel({ activeTab, summary, flashcards, quiz, roadmap, difficulty, document }) {
+function ContentPanel({ activeTab, summary, flashcards, quiz, roadmap, difficulty, tutorAnswer, voiceExplanation, busy, onAskTutor, document }) {
   if (!document) {
     return <EmptyState />;
   }
@@ -250,6 +283,10 @@ function ContentPanel({ activeTab, summary, flashcards, quiz, roadmap, difficult
 
   if (activeTab === "roadmap") {
     return <Roadmap tasks={roadmap} />;
+  }
+
+  if (activeTab === "tutor") {
+    return <TutorPanel answer={tutorAnswer} voice={voiceExplanation} busy={busy} onAsk={onAskTutor} />;
   }
 
   return <Difficulty difficulty={difficulty} />;
@@ -379,6 +416,58 @@ function Difficulty({ difficulty }) {
   );
 }
 
+function TutorPanel({ answer, voice, busy, onAsk }) {
+  const [question, setQuestion] = useState("");
+
+  function submitQuestion(event) {
+    event.preventDefault();
+    if (!question.trim()) return;
+    onAsk(question.trim());
+  }
+
+  return (
+    <section className="content-grid">
+      <article className="primary-panel tutor-panel">
+        <h3>AI tutor</h3>
+        <form className="tutor-form" onSubmit={submitQuestion}>
+          <input
+            value={question}
+            onChange={(event) => setQuestion(event.target.value)}
+            placeholder="Ask about a concept from the uploaded material"
+          />
+          <button disabled={busy || !question.trim()}>
+            {busy ? <Loader2 className="spin" size={16} /> : <Send size={16} />}
+            <span>Ask</span>
+          </button>
+        </form>
+        {answer ? (
+          <div className="tutor-answer">
+            <strong>{answer.question}</strong>
+            <p>{answer.answer}</p>
+            <div className="chips">
+              {answer.cited_concepts.map((concept) => <span key={concept}>{concept}</span>)}
+            </div>
+          </div>
+        ) : (
+          <p>Ask a question after uploading material to get a focused exam explanation.</p>
+        )}
+      </article>
+      <article className="side-panel">
+        <h3>Voice explanation</h3>
+        <p>{voice?.script || "Generate a voice explanation to listen to a quick revision script."}</p>
+        {voice ? <p className="metric">{voice.estimated_seconds}s script</p> : null}
+        {answer?.follow_up_questions?.length ? (
+          <div className="follow-ups">
+            {answer.follow_up_questions.map((item) => (
+              <button key={item} onClick={() => setQuestion(item)}>{item}</button>
+            ))}
+          </div>
+        ) : null}
+      </article>
+    </section>
+  );
+}
+
 function Placeholder({ title, copy }) {
   return (
     <section className="placeholder">
@@ -390,6 +479,15 @@ function Placeholder({ title, copy }) {
 
 async function post(path) {
   const response = await fetch(`${API_BASE}${path}`, { method: "POST" });
+  return parseResponse(response);
+}
+
+async function postJson(path, body) {
+  const response = await fetch(`${API_BASE}${path}`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body)
+  });
   return parseResponse(response);
 }
 
@@ -412,6 +510,15 @@ function choiceClassName({ selected, isCorrect, wasAnswered }) {
   if (isCorrect) return "correct";
   if (selected) return "incorrect";
   return "muted";
+}
+
+function speak(text, language) {
+  if (!("speechSynthesis" in window)) return;
+  window.speechSynthesis.cancel();
+  const utterance = new SpeechSynthesisUtterance(text);
+  utterance.lang = language === "arabic" ? "ar" : "en-US";
+  utterance.rate = 0.95;
+  window.speechSynthesis.speak(utterance);
 }
 
 createRoot(document.getElementById("root")).render(<App />);

@@ -15,7 +15,10 @@ from app.models.schemas import (
     RevisionPlan,
     StudyAssetResponse,
     SummaryResponse,
+    TutorRequest,
+    TutorResponse,
     UploadResponse,
+    VoiceExplanation,
 )
 from app.services.ai_providers import get_ai_provider
 from app.services.document_processor import DocumentProcessingError, extract_document_text
@@ -25,6 +28,8 @@ from app.services.study_generator import (
     build_quiz,
     build_revision_plan,
     build_summary,
+    build_tutor_response,
+    build_voice_explanation,
 )
 
 app = FastAPI(title=settings.app_name, version="0.1.0")
@@ -156,6 +161,22 @@ def generate_roadmap(document_id: str, days_until_exam: int = 14) -> RevisionPla
 def analyze_difficulty(document_id: str) -> DifficultyReport:
     record = require_document(document_id)
     return build_difficulty_report(document_id, record.text)
+
+
+@app.post("/api/tutor/{document_id}/ask", response_model=TutorResponse)
+def ask_tutor(document_id: str, request: TutorRequest) -> TutorResponse:
+    record = require_document(document_id)
+    if not request.question.strip():
+        raise HTTPException(status_code=400, detail="Question is required")
+    language = record.language_hint if request.language == "auto" else request.language
+    return build_tutor_response(document_id, record.text, request.question, language)
+
+
+@app.post("/api/tutor/{document_id}/voice", response_model=VoiceExplanation)
+def create_voice_explanation(document_id: str) -> VoiceExplanation:
+    record = require_document(document_id)
+    summary = SUMMARIES.get(document_id)
+    return build_voice_explanation(document_id, record, summary)
 
 
 def require_document(document_id: str) -> DocumentRecord:

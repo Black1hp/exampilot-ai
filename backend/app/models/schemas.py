@@ -87,3 +87,24 @@ class DifficultyReport(BaseModel):
     level: Literal["easy", "medium", "hard"]
     reasons: list[str]
     recommended_strategy: str
+
+
+class TutorRequest(BaseModel):
+    question: str
+    language: Literal["auto", "english", "arabic"] = "auto"
+
+
+class TutorResponse(BaseModel):
+    document_id: str
+    question: str
+    answer: str
+    follow_up_questions: list[str]
+    cited_concepts: list[str]
+
+
+class VoiceExplanation(BaseModel):
+    document_id: str
+    title: str
+    language: Literal["arabic", "english", "mixed", "unknown"]
+    script: str
+    estimated_seconds: int
